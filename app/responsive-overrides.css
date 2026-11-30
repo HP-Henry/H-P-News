@@ -1,0 +1,2 @@
+/* Small-screen touch and safe-area refinements for iPad/mobile browsers. */
+html{min-height:100%;-webkit-text-size-adjust:100%;}body{min-height:100vh;min-height:100dvh;}button,a,input{-webkit-tap-highlight-color:transparent;}button{touch-action:manipulation;}@supports(padding:max(0px)){.modal-backdrop{padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));}}.news-card h3 a,.article-link{overflow-wrap:anywhere;}

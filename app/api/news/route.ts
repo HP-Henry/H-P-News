@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 
 export const revalidate = 300;
@@ -15,6 +16,38 @@ function clean(value: string) {
 function tag(item: string, name: string) {
   const match = item.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)<\\/${name}>`, 'i'));
   return match ? clean(match[1]) : '';
+}
+
+async function persistArticles(articles: Array<Record<string, string>>) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key || articles.length === 0) return;
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const rows = articles.map((article) => ({
+    url: article.url,
+    title: article.title,
+    source: article.source,
+    description: article.description,
+    published_at: article.publishedAt || null,
+    fetched_at: new Date().toISOString(),
+  }));
+  const { error } = await db.from('news_articles').upsert(rows, { onConflict: 'url' });
+  if (error) console.error('Could not cache headlines in Supabase:', error.message);
+}
+
+async function readCachedArticles() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return [];
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data, error } = await db.from('news_articles')
+    .select('title,url,published_at,source,description')
+    .order('published_at', { ascending: false }).limit(30);
+  if (error) {
+    console.error('Could not read cached headlines:', error.message);
+    return [];
+  }
+  return (data ?? []).map((row) => ({ ...row, publishedAt: row.published_at ?? '' }));
 }
 
 export async function GET() {
@@ -37,11 +70,16 @@ export async function GET() {
       .filter((article) => article.title && article.url)
       .slice(0, 30);
     if (!articles.length) throw new Error('The news feed did not contain any articles.');
-    return NextResponse.json({ articles, updatedAt: new Date().toISOString() }, {
+    await persistArticles(articles);
+    return NextResponse.json({ articles, updatedAt: new Date().toISOString(), stored: !!process.env.SUPABASE_SERVICE_ROLE_KEY }, {
       headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=600' },
     });
   } catch (error) {
-    console.error('Unable to load headlines:', error);
+    console.error('Unable to fetch current headlines:', error);
+    const cached = await readCachedArticles();
+    if (cached.length) return NextResponse.json({ articles: cached, updatedAt: new Date().toISOString(), cached: true }, {
+      headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=300' },
+    });
     return NextResponse.json({ error: 'Headlines are temporarily unavailable. Please try again shortly.' }, { status: 502 });
   }
 }
