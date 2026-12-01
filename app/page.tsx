@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { getSupabase } from '@/lib/supabase';
-import { ArrowRight, ExternalLink, Gamepad2, LockKeyhole, Newspaper, RefreshCw, UserRound, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, Gamepad2, LockKeyhole, Newspaper, RefreshCw, Search, UserRound, X } from 'lucide-react';
 
 type Article = { title: string; url: string; publishedAt: string; source: string; description: string };
 type Game = { id: string; name: string; emoji: string; description: string; locked: boolean; category: string };
@@ -27,26 +27,39 @@ const ago = (date: string) => {
   return mins < 1 ? 'Just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} hr ago`;
 };
 
+function HighlightedText({ text, term }: { text: string; term: string }) {
+  const needle = term.trim();
+  if (!needle) return <>{text}</>;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = text.split(new RegExp(`(${escaped})`, 'ig'));
+  return <>{parts.map((part, index) => part.toLowerCase() === needle.toLowerCase() ? <mark key={index}>{part}</mark> : part)}</>;
+}
+
 export default function Home() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [category, setCategory] = useState('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [game, setGame] = useState<Game | null>(null);
   const supabase = getSupabase();
-  const loadNews = useCallback(async (filter: string) => {
+
+  const loadNews = useCallback(async (filter: string, term: string) => {
     setLoading(true); setError('');
     try {
-      const response = await fetch(`/api/news?category=${encodeURIComponent(filter)}`);
+      const params = new URLSearchParams({ category: filter });
+      if (term.trim()) params.set('q', term.trim().slice(0, 100));
+      const response = await fetch(`/api/news?${params.toString()}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not load stories.');
       setArticles(data.articles);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load stories.'); setArticles([]); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void loadNews(category); }, [category, loadNews]);
+  useEffect(() => { void loadNews(category, searchTerm); }, [category, searchTerm, loadNews]);
   useEffect(() => {
     if (!supabase) return;
     void supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null));
@@ -54,16 +67,19 @@ export default function Home() {
     return () => data.subscription.unsubscribe();
   }, [supabase]);
   async function signOut() { await supabase?.auth.signOut(); setUser(null); }
+  function searchStories(e: React.FormEvent) { e.preventDefault(); setSearchTerm(searchInput.trim().slice(0, 100)); }
 
   return <main className="site-shell">
     <div className="ticker"><span><i /> LIVE NEWS DESK</span><span>STAY CURIOUS. TAKE A BREAK.</span></div>
     <header className="site-header"><a className="logo" href="#home"><b>H/P</b><span>NEWS<span className="dot">.</span></span></a><nav><a href="#headlines">Headlines</a><a href="#play">Mini games</a></nav><div className="header-account">{user ? <><span className="user-name"><UserRound size={15}/>{user.email?.split('@')[0]}</span><button className="outline-btn" onClick={signOut}>Sign out</button></> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><UserRound size={15}/> Sign in</button>}</div></header>
     <section className="welcome wrap" id="home"><div className="welcome-copy"><span className="kicker">YOUR DAILY BRIEFING</span><h1>The world, in<br/><em>your perspective.</em></h1><p>Live headlines, filtered your way, plus a little play for your day.</p><a className="dark-btn" href="#headlines">Explore today’s stories <ArrowRight size={16}/></a></div><div className="welcome-card"><span>H/P DAILY</span><strong>INFORMED<br/>IS EMPOWERED.</strong><i>✳</i><small>NEWS • IDEAS • PLAY</small></div></section>
-    <section className="news-area" id="headlines"><div className="wrap"><div className="section-title"><div><span className="kicker">THE LATEST</span><h2>Today’s headlines<span className="dot">.</span></h2><p>Pick a subject or perspective to shape your briefing.</p></div><button className="refresh" onClick={() => void loadNews(category)} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/>{loading ? 'Loading' : 'Refresh'}</button></div>
+    <section className="news-area" id="headlines"><div className="wrap"><div className="section-title"><div><span className="kicker">THE LATEST</span><h2>Today’s headlines<span className="dot">.</span></h2><p>Pick a subject, search a topic, or choose a perspective.</p></div><button className="refresh" onClick={() => void loadNews(category, searchTerm)} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/>{loading ? 'Loading' : 'Refresh'}</button></div>
+      <form className="story-search" role="search" onSubmit={searchStories}><Search size={17}/><input aria-label="Search stories" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search a story, place, person, or topic…" maxLength={100}/>{searchInput && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {setSearchInput('');setSearchTerm('');}}>×</button>}<button className="search-submit" type="submit">Search</button></form>
+      {searchTerm && <p className="search-status">Showing stories for <strong>“{searchTerm}”</strong> <button className="clear-filter" onClick={() => {setSearchInput('');setSearchTerm('');}}>Clear search</button></p>}
       <div className="filter-bar" aria-label="Filter headlines">{filters.map((filter) => <button key={filter.id} className={category === filter.id ? 'filter-chip selected' : 'filter-chip'} onClick={() => setCategory(filter.id)}>{filter.label}</button>)}</div>
       {(category === 'left' || category === 'right') && <p className="perspective-note">Perspective filters use a search across selected publishers and topics. They are a reading aid, not a definitive rating of every article.</p>}
-      {error && <div className="alert">{error}<button onClick={() => void loadNews(category)}>Try again</button></div>}
-      {loading && !articles.length ? <div className="article-grid">{[1,2,3,4,5,6].map((n) => <div className="loading-card" key={n}/>)}</div> : articles.length > 0 ? <div className="article-grid">{articles.slice(0,12).map((article, i) => <article className={i === 0 ? 'article-card lead' : 'article-card'} key={article.url}><div className="article-meta"><span>{article.source}</span><time>{ago(article.publishedAt)}</time></div><h3><a href={article.url} target="_blank" rel="noopener noreferrer">{article.title}</a></h3>{i === 0 && article.description && <p className="description">{article.description}</p>}<a className="read-link" href={article.url} target="_blank" rel="noopener noreferrer">Read at publisher <ExternalLink size={13}/></a></article>)}</div> : !error && !loading && <div className="empty">No stories match this filter just now. Try another filter or refresh.</div>}
+      {error && <div className="alert">{error}<button onClick={() => void loadNews(category, searchTerm)}>Try again</button></div>}
+      {loading && !articles.length ? <div className="article-grid">{[1,2,3,4,5,6].map((n) => <div className="loading-card" key={n}/>)}</div> : articles.length > 0 ? <div className="article-grid">{articles.slice(0,12).map((article, i) => <article className={i === 0 ? 'article-card lead' : 'article-card'} key={article.url}><div className="article-meta"><span>{article.source}</span><time>{ago(article.publishedAt)}</time></div><h3><a href={article.url} target="_blank" rel="noopener noreferrer"><HighlightedText text={article.title} term={searchTerm}/></a></h3>{i === 0 && article.description && <p className="description"><HighlightedText text={article.description} term={searchTerm}/></p>}<a className="read-link" href={article.url} target="_blank" rel="noopener noreferrer">Read at publisher <ExternalLink size={13}/></a></article>)}</div> : !error && !loading && <div className="empty">No stories match this search/filter just now. Try another phrase or refresh.</div>}
       <p className="source-note"><Newspaper size={15}/> Headlines via Google News RSS. New York Times stories are excluded; links go to original publishers.</p>
     </div></section>
     <section className="play-area" id="play"><div className="wrap"><div className="section-title"><div><span className="kicker">THE PLAYROOM</span><h2>Eight quick brain breaks<span className="dot">.</span></h2><p>Three games are open. Create a free account for the other five.</p></div><span className="game-total"><Gamepad2 size={17}/> 08 GAMES</span></div><div className="game-grid">{games.map((item, index) => <button className="game-tile" key={item.id} onClick={() => item.locked && !user ? setAuthOpen(true) : setGame(item)}><small>0{index + 1} · {item.category}</small><span className="game-icon">{item.emoji}</span><strong>{item.name}</strong><span className="game-desc">{item.description}</span><span className="game-action">{item.locked && !user ? <><LockKeyhole size={13}/> MEMBERS ONLY</> : <>PLAY NOW <ArrowRight size={14}/></>}</span></button>)}</div></div></section>

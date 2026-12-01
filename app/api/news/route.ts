@@ -51,15 +51,16 @@ async function persistArticles(articles: Array<Record<string, string>>) {
   } catch (error) { console.error('Could not persist headlines:', error); }
 }
 
-async function readCachedArticles(category: string) {
+async function readCachedArticles(category: string, search: string) {
   const db = getServerSupabase(true);
   if (!db) return [];
   try {
-    let query = db.from('news_articles').select('title,url,published_at,source,description').order('published_at', { ascending: false }).limit(50);
+    let query = db.from('news_articles').select('title,url,published_at,source,description').order('published_at', { ascending: false }).limit(80);
     if (category === 'technology') query = query.or('title.ilike.%technology%,title.ilike.%AI%,title.ilike.%science%');
     if (category === 'education') query = query.or('title.ilike.%education%,title.ilike.%school%,title.ilike.%university%');
     if (category === 'geography') query = query.or('title.ilike.%world%,title.ilike.%country%,title.ilike.%climate%,title.ilike.%map%');
     if (category === 'left' || category === 'right') query = query.or('title.ilike.%politic%,title.ilike.%government%,title.ilike.%policy%');
+    if (search) query = query.or(`title.ilike.%${search}%,description.ilike.%${search}%`);
     const { data, error } = await query;
     if (error) return [];
     return (data ?? []).map((row) => ({ ...row, publishedAt: row.published_at ?? '' })).filter(isAllowed).slice(0, 30);
@@ -67,9 +68,12 @@ async function readCachedArticles(category: string) {
 }
 
 export async function GET(request: Request) {
-  const category = new URL(request.url).searchParams.get('category') ?? 'all';
+  const params = new URL(request.url).searchParams;
+  const category = params.get('category') ?? 'all';
+  const search = (params.get('q') ?? '').trim().replace(/[\u0000-\u001f]/g, '').slice(0, 100);
   if (!(category in feeds)) return NextResponse.json({ error: 'Unknown news filter.' }, { status: 400 });
-  const query = feeds[category];
+
+  const query = [feeds[category], search].filter(Boolean).join(' ');
   const feedUrl = query
     ? `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`
     : 'https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en';
@@ -90,15 +94,15 @@ export async function GET(request: Request) {
     })).filter((article) => article.title && article.url && isAllowed(article)).slice(0, 30);
     if (!articles.length) throw new Error('No matching stories in the news feed.');
     await persistArticles(articles);
-    return NextResponse.json({ articles, updatedAt: new Date().toISOString(), category }, {
+    return NextResponse.json({ articles, updatedAt: new Date().toISOString(), category, search }, {
       headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=600' },
     });
   } catch (error) {
     console.error('Unable to fetch current headlines:', error);
-    const cached = await readCachedArticles(category);
-    if (cached.length) return NextResponse.json({ articles: cached, updatedAt: new Date().toISOString(), cached: true, category }, {
+    const cached = await readCachedArticles(category, search);
+    if (cached.length) return NextResponse.json({ articles: cached, updatedAt: new Date().toISOString(), cached: true, category, search }, {
       headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=300' },
     });
-    return NextResponse.json({ error: 'Headlines are temporarily unavailable for this filter. Try another category or refresh.' }, { status: 502 });
+    return NextResponse.json({ error: 'Headlines are temporarily unavailable for this search. Try another topic or refresh.' }, { status: 502 });
   }
 }
