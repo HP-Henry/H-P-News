@@ -64,16 +64,22 @@ export async function GET() {
     });
     if (!response.ok) throw new Error(`News feed returned ${response.status}`);
     const xml = await response.text();
-    const articles = [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)]
-      .map(([, item]) => ({
+    const itemPattern = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi;
+    const items: string[] = [];
+    let itemMatch: RegExpExecArray | null;
+    while ((itemMatch = itemPattern.exec(xml)) !== null) {
+      items.push(itemMatch[1]);
+      if (items.length >= 30) break;
+    }
+    const articles = items
+      .map((item) => ({
         title: tag(item, 'title'),
         url: tag(item, 'link'),
         publishedAt: tag(item, 'pubDate'),
         source: tag(item, 'source') || 'Google News',
         description: tag(item, 'description').slice(0, 280),
       }))
-      .filter((article) => article.title && article.url)
-      .slice(0, 30);
+      .filter((article) => article.title && article.url);
     if (!articles.length) throw new Error('The news feed did not contain any articles.');
     await persistArticles(articles);
     return NextResponse.json({ articles, updatedAt: new Date().toISOString(), stored: !!getServerSupabase(true) }, {
