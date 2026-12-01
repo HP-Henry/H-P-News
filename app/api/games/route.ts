@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { getServerSupabase } from '@/lib/supabase-server';
 import { NextResponse } from 'next/server';
 
 export const revalidate = 300;
@@ -15,19 +15,22 @@ const defaults = [
 ];
 
 export async function GET() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return NextResponse.json({ games: defaults, source: 'defaults' });
+  const db = getServerSupabase(true);
+  if (!db) return NextResponse.json({ games: defaults, source: 'defaults' });
 
-  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data, error } = await db.from('games')
-    .select('id,name,emoji,description,locked,category,position')
-    .eq('enabled', true).order('position');
-  if (error || !data?.length) {
-    if (error) console.error('Could not load game catalog:', error.message);
+  try {
+    const { data, error } = await db.from('games')
+      .select('id,name,emoji,description,locked,category,position')
+      .eq('enabled', true).order('position');
+    if (error || !data?.length) {
+      if (error) console.error('Could not load game catalog:', error.message);
+      return NextResponse.json({ games: defaults, source: 'defaults' });
+    }
+    return NextResponse.json({ games: data, source: 'database' }, {
+      headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=600' },
+    });
+  } catch (error) {
+    console.error('Game catalog request failed:', error);
     return NextResponse.json({ games: defaults, source: 'defaults' });
   }
-  return NextResponse.json({ games: data, source: 'database' }, {
-    headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=600' },
-  });
 }

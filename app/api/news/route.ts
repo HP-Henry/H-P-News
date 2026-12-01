@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { getServerSupabase } from '@/lib/supabase-server';
 import { NextResponse } from 'next/server';
 
 export const revalidate = 300;
@@ -19,35 +19,40 @@ function tag(item: string, name: string) {
 }
 
 async function persistArticles(articles: Array<Record<string, string>>) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key || articles.length === 0) return;
-  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const rows = articles.map((article) => ({
-    url: article.url,
-    title: article.title,
-    source: article.source,
-    description: article.description,
-    published_at: article.publishedAt || null,
-    fetched_at: new Date().toISOString(),
-  }));
-  const { error } = await db.from('news_articles').upsert(rows, { onConflict: 'url' });
-  if (error) console.error('Could not cache headlines in Supabase:', error.message);
+  const db = getServerSupabase(true);
+  if (!db || articles.length === 0) return;
+  try {
+    const rows = articles.map((article) => ({
+      url: article.url,
+      title: article.title,
+      source: article.source,
+      description: article.description,
+      published_at: article.publishedAt || null,
+      fetched_at: new Date().toISOString(),
+    }));
+    const { error } = await db.from('news_articles').upsert(rows, { onConflict: 'url' });
+    if (error) console.error('Could not cache headlines in Supabase:', error.message);
+  } catch (error) {
+    console.error('Could not persist headlines:', error);
+  }
 }
 
 async function readCachedArticles() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return [];
-  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data, error } = await db.from('news_articles')
-    .select('title,url,published_at,source,description')
-    .order('published_at', { ascending: false }).limit(30);
-  if (error) {
-    console.error('Could not read cached headlines:', error.message);
+  const db = getServerSupabase(true);
+  if (!db) return [];
+  try {
+    const { data, error } = await db.from('news_articles')
+      .select('title,url,published_at,source,description')
+      .order('published_at', { ascending: false }).limit(30);
+    if (error) {
+      console.error('Could not read cached headlines:', error.message);
+      return [];
+    }
+    return (data ?? []).map((row) => ({ ...row, publishedAt: row.published_at ?? '' }));
+  } catch (error) {
+    console.error('Could not read saved headlines:', error);
     return [];
   }
-  return (data ?? []).map((row) => ({ ...row, publishedAt: row.published_at ?? '' }));
 }
 
 export async function GET() {
@@ -55,7 +60,7 @@ export async function GET() {
     const response = await fetch('https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en', {
       headers: { 'User-Agent': 'H-P-News/1.0 (headlines reader)' },
       next: { revalidate: 300 },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) throw new Error(`News feed returned ${response.status}`);
     const xml = await response.text();
@@ -71,7 +76,7 @@ export async function GET() {
       .slice(0, 30);
     if (!articles.length) throw new Error('The news feed did not contain any articles.');
     await persistArticles(articles);
-    return NextResponse.json({ articles, updatedAt: new Date().toISOString(), stored: !!process.env.SUPABASE_SERVICE_ROLE_KEY }, {
+    return NextResponse.json({ articles, updatedAt: new Date().toISOString(), stored: !!getServerSupabase(true) }, {
       headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=600' },
     });
   } catch (error) {
